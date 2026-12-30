@@ -31,7 +31,7 @@ class P115ClientCompatibilityTest(unittest.TestCase):
         requirements = REQUIREMENTS.read_text(encoding="utf-8").splitlines()
         self.assertEqual(
             [line for line in requirements if line.startswith("p115client")],
-            ["p115client==0.0.9.7.8.3"],
+            ["p115client==0.0.9.8.8.2"],
         )
 
 

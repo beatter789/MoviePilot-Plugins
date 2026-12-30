@@ -5,7 +5,8 @@
 ## 使用限制
 
 - 本插件只支持 `115网盘Plus`
-- 插件索引声明 MoviePilot `>=3.0.0`；`p115client==0.0.9.7.8.3` 要求 Python `>=3.12`
+- 插件索引声明 MoviePilot `>=3.0.0`；`p115client==0.0.9.8.8.2` 要求 Python `>=3.12`，由 SDK 引入 `python-concurrenttools>=0.2.3.1`
+- 与其他 115 插件共用 Python 环境时，请先核对 `p115client` 版本；要求不同固定版本的插件无法在同一环境中同时满足依赖
 - 依赖 MoviePilot 运行环境提供 `oss2`，官方 v3.2.5 镜像已内置
 - 不支持 CloudDrive2
 - 不接管 MoviePilot 原生 `u115`

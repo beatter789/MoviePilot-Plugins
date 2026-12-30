@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import sys
 import types
 from hashlib import sha1
@@ -7,10 +8,22 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 from p115client import P115Client
-from p115client.type import P115URL
 
 
-@pytest.fixture(params=[("v2", "1.1.13"), ("v3", "3.0.3")], ids=["v2", "v3"])
+def test_sdk_cold_import():
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", (
+            "from importlib.metadata import version; "
+            "from p115client import P115Client; "
+            "from p115client.tool.iterdir import iter_files_skim; "
+            "from concurrenttools import run_in_thread, conmap; "
+            "assert version('p115client') == '0.0.9.8.8.2'"
+        )],
+        check=True, timeout=30,
+    )
+
+
+@pytest.fixture(params=[("v2", "1.1.14"), ("v3", "3.0.4")], ids=["v2", "v3"])
 def plugin_module(monkeypatch, request):
     generation, version = request.param
     class EventManager:
@@ -85,6 +98,7 @@ def test_plugin_imports_with_host_contract_stubs(plugin_module):
 @pytest.fixture
 def api(plugin_module, monkeypatch):
     module, _ = plugin_module
+    monkeypatch.setattr(P115Client, "request", Mock(side_effect=AssertionError("unexpected 115 request")))
     client = module.create_client(
         "UID=1_A1_1; CID=example; SEID=example",
         default_timeout={"connect": 3, "read": 10},
@@ -119,25 +133,30 @@ def test_cookie_directory_api_and_invalid_cache(api, monkeypatch, response_cid):
 def test_download_forwards_sdk_headers(api, monkeypatch, tmp_path):
     module, instance = api
     url = "https://example.invalid/file"
-    get_url = Mock(return_value=P115URL(url, headers={"User-Agent": "bound-agent", "Cookie": "session=example"}))
-    monkeypatch.setattr(P115Client, "download_url", get_url)
+    get_url = Mock(return_value={
+        "state": True, "data": {"url": url},
+        "headers": {"User-Agent": "bound-agent", "Cookie": "session=example"},
+    })
+    monkeypatch.setattr(P115Client, "to_pickcode", lambda self, pickcode: pickcode)
+    monkeypatch.setattr(P115Client, "download_url_app", get_url)
     response = Mock()
     response.iter_bytes.return_value = [b"data"]
     stream = MagicMock()
     stream.return_value.__enter__.return_value = response
     monkeypatch.setattr(module, "stream", stream)
-    instance.get_item = Mock(return_value=types.SimpleNamespace(pickcode="pick", size=4))
+    instance.get_item = Mock(return_value=types.SimpleNamespace(pickcode="a" * 17, size=4))
 
     path = instance.download(types.SimpleNamespace(path="/file", name="file"), tmp_path)
     assert path.read_bytes() == b"data"
     get_url.assert_called_once()
+    assert get_url.call_args.kwargs["user_agent"] == "default-agent"
     stream.assert_called_once_with("GET", url, headers={"user-agent": "bound-agent", "cookie": "session=example"})
 
 
-@pytest.mark.parametrize("statuses", [(7, 2), (1, 2), (1, 1, 2), (1, 1, 1)])
+@pytest.mark.parametrize("statuses", [(2,), (7, 2), (1, 2), (1, 7, 2), (1, 1, 2), (1, 1, 1)])
 def test_upload_reuse_and_oss_fallback(api, monkeypatch, tmp_path, statuses):
     module, instance = api
-    content = b"abcdef"
+    content = (bytes(range(256)) * 4096) if 7 in statuses else b"abcdef"
     local = tmp_path / "local.bin"
     local.write_bytes(content)
     directory = types.SimpleNamespace(path="/target", fileid="42")
@@ -156,7 +175,7 @@ def test_upload_reuse_and_oss_fallback(api, monkeypatch, tmp_path, statuses):
     replies = {
         1: {"status": 1, **oss_payload},
         2: {"status": 2},
-        7: {"status": 7, "sign_key": "challenge", "sign_check": "1-3"},
+        7: {"status": 7, "sign_key": "challenge", "sign_check": "1048560-1048575"},
     }
     requests = []
     pending = iter(statuses)
@@ -182,9 +201,12 @@ def test_upload_reuse_and_oss_fallback(api, monkeypatch, tmp_path, statuses):
         assert payload["target"] == "U_1_42"
         assert payload["fileid"] == sha1(content).hexdigest().upper()
         assert payload["filename"] == "remote.bin"
+        assert payload["filesize"] == len(content)
         assert "timeout" in kwargs
-    if statuses[0] == 7:
-        assert requests[1][0]["sign_val"] == sha1(content[1:4]).hexdigest().upper()
+    if 7 in statuses:
+        challenge = requests[statuses.index(7) + 1][0]
+        assert challenge["sign_key"] == "challenge"
+        assert challenge["sign_val"] == sha1(content[-16:]).hexdigest().upper()
     if statuses[-1] == 2:
         token.assert_not_called()
         bucket.init_multipart_upload.assert_not_called()
